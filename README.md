@@ -1,2 +1,2 @@
-# imap_interactive
+# imap-cleaner
 A lightweight, interactive Python CLI for managing IMAP mailboxes (developed for Arcor/Vodafone but works with any IMAP server). Browse your folder tree with size and unread counts, preview recent emails, and run rule-based cleanup — delete by age or blocked sender/domain, with optional staging to a review folder before permanent deletion. Auto-reconnects on server timeout. No heavy dependencies beyond python-dotenv.
