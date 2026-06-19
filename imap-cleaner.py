@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Interactive IMAP Explorer & Cleanup for Arcor/Vodafone
+Interactive IMAP Explorer & Cleanup
 Run locally — password is never stored, only held in memory during the session.
 """
 
@@ -12,23 +12,139 @@ import getpass
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 
+# ── Provider profiles ─────────────────────────────────────────────────────────
+
+PROVIDERS = {
+    "gmail": {
+        "label":    "Gmail (Google)",
+        "host":     "imap.gmail.com",
+        "port":     993,
+        "auth":     "app_password",
+        "auth_note": (
+            "Gmail requires an App Password when 2-Step Verification is on.\n"
+            "  Generate one at: Google Account → Security → App passwords"
+        ),
+        "folder_map": {
+            "TRASH": "[Gmail]/Trash",
+            "SENT":  "[Gmail]/Sent Mail",
+            "SPAM":  "[Gmail]/Spam",
+            "ALL":   "[Gmail]/All Mail",
+        },
+    },
+    "ionos": {
+        "label":    "IONOS (1&1)",
+        "host":     "imap.ionos.de",
+        "port":     993,
+        "auth":     "password",
+        "auth_note": None,
+        "folder_map": {"TRASH": "Trash", "SENT": "Sent", "SPAM": "Spam"},
+    },
+    "arcor": {
+        "label":    "Arcor / Vodafone",
+        "host":     "imap.arcor.de",
+        "port":     993,
+        "auth":     "password",
+        "auth_note": None,
+        "folder_map": {"TRASH": "Trash", "SENT": "Sent", "SPAM": "Spam"},
+    },
+    "yahoo": {
+        "label":    "Yahoo Mail",
+        "host":     "imap.mail.yahoo.com",
+        "port":     993,
+        "auth":     "app_password",
+        "auth_note": (
+            "Yahoo requires an App Password.\n"
+            "  Generate one at: Yahoo Account Security → Generate app password"
+        ),
+        "folder_map": {"TRASH": "Trash", "SENT": "Sent", "SPAM": "Bulk Mail"},
+    },
+    "outlook": {
+        "label":    "Outlook / Hotmail / Live",
+        "host":     "imap-mail.outlook.com",
+        "port":     993,
+        "auth":     "password",
+        "auth_note": None,
+        "folder_map": {"TRASH": "Deleted", "SENT": "Sent", "SPAM": "Junk"},
+    },
+    "gmx": {
+        "label":    "GMX",
+        "host":     "imap.gmx.net",
+        "port":     993,
+        "auth":     "password",
+        "auth_note": None,
+        "folder_map": {"TRASH": "Trash", "SENT": "Sent", "SPAM": "Spam"},
+    },
+    "webde": {
+        "label":    "Web.de",
+        "host":     "imap.web.de",
+        "port":     993,
+        "auth":     "password",
+        "auth_note": None,
+        "folder_map": {"TRASH": "Trash", "SENT": "Sent", "SPAM": "Spam"},
+    },
+    "tonline": {
+        "label":    "T-Online",
+        "host":     "secureimap.t-online.de",
+        "port":     993,
+        "auth":     "password",
+        "auth_note": None,
+        "folder_map": {"TRASH": "Trash", "SENT": "Sent", "SPAM": "Spam"},
+    },
+    "custom": {
+        "label":    "Custom / Other",
+        "host":     None,
+        "port":     993,
+        "auth":     "password",
+        "auth_note": None,
+        "folder_map": {},
+    },
+}
+
+def select_provider():
+    print("\n── Select Mail Provider ──────────────────────────")
+    keys = list(PROVIDERS.keys())
+    for i, key in enumerate(keys, 1):
+        p = PROVIDERS[key]
+        host_str = p["host"] or "enter manually"
+        print(f"  {i:<3} {p['label']:<28} {host_str}")
+    print()
+    while True:
+        choice = input("Provider [1]: ").strip()
+        if not choice:
+            return dict(PROVIDERS[keys[0]])
+        if choice.isdigit() and 1 <= int(choice) <= len(keys):
+            return dict(PROVIDERS[keys[int(choice) - 1]])
+        print(f"  Enter a number between 1 and {len(keys)}.")
+
 # ── Connection ────────────────────────────────────────────────────────────────
 
-IMAP_HOST = "imap.arcor.de"
-IMAP_PORT = 993
-
 def connect():
+    provider = select_provider()
+
+    host = provider["host"]
+    if host is None:
+        host = input("IMAP host (e.g. imap.example.com): ").strip()
+        if not host:
+            print("No host entered.")
+            sys.exit(1)
+        port_input = input(f"Port [{provider['port']}]: ").strip()
+        provider["host"] = host
+        provider["port"] = int(port_input) if port_input.isdigit() else provider["port"]
+
+    if provider["auth_note"]:
+        print(f"\n  Note: {provider['auth_note']}")
+
     user = input("Email address: ").strip()
     if not user:
-        user = "maxmustermann@arcor.de"
-        print(f"  (using {user})")
+        print("No email address entered.")
+        sys.exit(1)
     password = getpass.getpass("Password (not stored longer than necessary): ")
-    print(f"\nConnecting to {IMAP_HOST}:{IMAP_PORT} ...")
+    print(f"\nConnecting to {provider['host']}:{provider['port']} ...")
     try:
-        mail = imaplib.IMAP4_SSL(IMAP_HOST, IMAP_PORT)
+        mail = imaplib.IMAP4_SSL(provider["host"], provider["port"])
         mail.login(user, password)
         print(f"✓ Logged in as {user}\n")
-        return mail, user, password
+        return mail, user, password, provider
     except imaplib.IMAP4.error as e:
         print(f"✗ Login failed: {e}")
         sys.exit(1)
@@ -339,7 +455,7 @@ def menu_preview(mail):
     limit = int(limit) if limit.isdigit() else 20
     preview_folder(mail, folder, limit)
 
-def menu_cleanup(mail):
+def menu_cleanup(mail, provider):
     print("\n── Cleanup-Assistent ─────────────────────────────")
     folders = list_folders(mail)
     print("Available folders:", ", ".join(folders))
@@ -353,8 +469,9 @@ def menu_cleanup(mail):
     blocked_input = input("  > ").strip()
     blocked = [b.strip() for b in blocked_input.split(",") if b.strip()] if blocked_input else []
 
-    staging_input = input("Staging folder (empty = delete directly) [To-Be-Deleted]: ").strip()
-    staging = staging_input if staging_input else "To-Be-Deleted"
+    default_staging = provider["folder_map"].get("TRASH", "To-Be-Deleted")
+    staging_input = input(f"Staging folder (empty = delete directly) [{default_staging}]: ").strip()
+    staging = staging_input if staging_input else default_staging
     if staging and not ensure_folder(mail, staging):
         staging = None
 
@@ -383,13 +500,13 @@ def menu_create_folder(mail):
     if ensure_folder(mail, name):
         print(f"  ✓ '{name}' is ready.")
 
-def reconnect(user, password):
+def reconnect(user, password, provider):
     """Re-establish IMAP connection silently."""
     global _stats_cache
     try:
-        mail = imaplib.IMAP4_SSL(IMAP_HOST, IMAP_PORT)
+        mail = imaplib.IMAP4_SSL(provider["host"], provider["port"])
         mail.login(user, password)
-        _stats_cache = {}  # clear cache — new connection, fresh data
+        _stats_cache = {}
         return mail
     except Exception as e:
         print(f"  ✗ Reconnect failed: {e}")
@@ -397,9 +514,9 @@ def reconnect(user, password):
 
 def main():
     print("=" * 52)
-    print("  IMAP Mailbox Manager — Arcor/Vodafone")
+    print("  IMAP Mailbox Manager")
     print("=" * 52)
-    mail, user, password = connect()
+    mail, user, password, provider = connect()
     _creds = {"user": user, "password": password}
 
     while True:
@@ -423,7 +540,7 @@ def main():
         action = {
             "1": menu_folders,
             "2": menu_preview,
-            "3": menu_cleanup,
+            "3": lambda m: menu_cleanup(m, provider),
             "4": menu_create_folder,
         }.get(choice)
 
@@ -432,7 +549,7 @@ def main():
                 action(mail)
             except (imaplib.IMAP4.abort, imaplib.IMAP4.error, OSError) as e:
                 print(f"\n  ⚠ Connection lost ({e.__class__.__name__}), reconnecting …")
-                mail = reconnect(_creds["user"], _creds["password"])
+                mail = reconnect(_creds["user"], _creds["password"], provider)
                 if mail:
                     print("  ✓ Reconnected — please retry the action.")
                 else:
