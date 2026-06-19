@@ -7,10 +7,19 @@ Run locally — password is never stored, only held in memory during the session
 import imaplib
 import email
 import os
+import re
 import sys
 import getpass
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
+
+# Parses IMAP LIST lines: (\Flags) "sep" name  —  handles both quoted and
+# unquoted folder names (e.g. IONOS returns INBOX unquoted).
+_LIST_RE = re.compile(
+    r'\([^)]*\)'                      # (\Flags...)
+    r'\s+(?:"[^"]*"|NIL)\s+'         # separator: "." or NIL
+    r'(?P<name>"[^"]*"|[^\s\r\n]+)'  # name: quoted or bare token
+)
 
 # ── Provider profiles ─────────────────────────────────────────────────────────
 
@@ -152,9 +161,7 @@ def connect():
 # ── Folder helpers ────────────────────────────────────────────────────────────
 
 def list_folders(mail):
-    """List ALL folders using wildcard, with fallback to default list()."""
     folders = []
-    # Try explicit wildcard first; fall back to plain list() if it errors
     for args in [('""', "*"), ()]:
         try:
             status, data = mail.list(*args)
@@ -168,15 +175,16 @@ def list_folders(mail):
     for item in data:
         if not item:
             continue
+        if isinstance(item, tuple):
+            item = item[0]
         decoded = item.decode(errors="replace")
-        # Entry format: (\Flags) "sep" "FolderName"  or  (\Flags) NIL FolderName
-        parts = decoded.split('"')
-        if len(parts) >= 3:
-            name = parts[-2]
-        else:
-            name = decoded.rsplit(None, 1)[-1]
-        name = name.strip()
-        if name and name != "NIL":
+        m = _LIST_RE.search(decoded)
+        if not m:
+            continue
+        name = m.group("name").strip()
+        if name.startswith('"') and name.endswith('"'):
+            name = name[1:-1]
+        if name and name.upper() != "NIL":
             folders.append(name)
     return folders
 
@@ -210,8 +218,9 @@ def folder_stats(mail, folder):
             id_str = b",".join(ids)
             status, size_data = mail.fetch(id_str, "(RFC822.SIZE)")
             if status == "OK" and size_data:
-                import re
                 for item in size_data:
+                    if isinstance(item, tuple):
+                        item = item[0]
                     if isinstance(item, bytes):
                         m = re.search(rb"RFC822\.SIZE (\d+)", item)
                         if m:
